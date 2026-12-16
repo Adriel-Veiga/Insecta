@@ -1,17 +1,18 @@
-//TELA DE RECUPERAÇÃO DE EMAIL (a tela onde o usuário digita o email para recuperar a senha)
+//TELA DE RECUPERAÇÃO DE EMAIL (o usuário informa email e código de recuperação)
 import { useTema } from "@/contexts/tema";
-import { buscarUsuarioPorEmail } from "@/database/db";
+import { iniciarRedefinicaoSenha } from "@/database/db";
 import { aviso } from "@/utils/aviso";
+import { emailValido, normalizarEmail } from "@/utils/validacao";
 import { Link, router } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useState } from "react";
 import {
-    KeyboardAvoidingView,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -22,42 +23,45 @@ export default function RecuperarEmail() {
   const db = useSQLiteContext();
   const { cores } = useTema();
   const [email, setEmail] = useState("");
+  const [codigo, setCodigo] = useState("");
+  const [verificando, setVerificando] = useState(false);
 
   const verificarEmail = async () => {
-    console.log("verificar email clicado");
+    if (verificando) return;
     try {
-      if (!email.trim()) {
-        return aviso("Recuperar senha", "Digite seu email");
+      if (!email.trim() || !codigo.trim()) {
+        return aviso("Recuperar senha", "Digite seu email e o código de recuperação");
       }
 
-      const regex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!regex.test(email)) {
+      const emailNormalizado = normalizarEmail(email);
+      if (!emailValido(emailNormalizado)) {
         aviso("Email", "Use um email válido");
         return;
       }
 
-      // confere se existe um usuário com esse email
-      const usuario = await buscarUsuarioPorEmail(db, email);
-      console.log("resultado consulta recuperar email", usuario);
-
-      if (!usuario) {
-        aviso("Recuperar senha", "Não encontramos uma conta com esse email");
+      setVerificando(true);
+      const token = await iniciarRedefinicaoSenha(db, emailNormalizado, codigo);
+      if (!token) {
+        aviso(
+          "Recuperar senha",
+          "Não foi possível validar os dados informados. Confira o email e o código de recuperação.",
+        );
         return;
       }
 
-      // passa o email como parâmetro pra próxima tela
       router.push({
         pathname: "/rsenha",
-        params: { email },
+        params: { token },
       });
     } catch (erro) {
-      console.log(erro);
       aviso(
         "Erro",
         erro instanceof Error
           ? erro.message
-          : "Não foi possível verificar o email.",
+          : "Não foi possível verificar os dados.",
       );
+    } finally {
+      setVerificando(false);
     }
   };
   // componentes da tela
@@ -73,12 +77,13 @@ export default function RecuperarEmail() {
         >
           <View style={styles.header}>
             <Text style={[styles.title, { color: cores.destaque }]}>
-              Digite seu email
+              Recuperar senha
             </Text>
           </View>
 
           <Text style={[styles.subtitle, { color: cores.textoSecundario }]}>
-            Diga-nos o email usado na sua conta
+            Diga-nos o email usado na sua conta e o código de recuperação que
+            você guardou no cadastro
           </Text>
 
           <View style={styles.form}>
@@ -94,7 +99,24 @@ export default function RecuperarEmail() {
               onChangeText={setEmail}
             />
 
-            <Button label="Enviar" onPress={verificarEmail} />
+            <Text style={[styles.label, { color: cores.textoSecundario }]}>
+              Código de recuperação:
+            </Text>
+            <Input
+              placeholder="XXXX-XXXX-XXXX-XXXX"
+              placeholderTextColor="#B0B0B8"
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={19}
+              value={codigo}
+              onChangeText={setCodigo}
+            />
+
+            <Button
+              label={verificando ? "Verificando..." : "Continuar"}
+              onPress={verificarEmail}
+              disabled={verificando}
+            />
           </View>
 
           <Text style={[styles.footerText, { color: cores.textoSecundario }]}>

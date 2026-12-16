@@ -1,19 +1,22 @@
-//TELA DE APELIDO (obviamente a tela que pergunta o apelido do usuário)
+//TELA DE APELIDO (a tela que pergunta o apelido do usuário)
 import { useTema } from "@/contexts/tema";
 import { getUsuarioLogadoId, salvarApelido } from "@/database/db";
 import { aviso } from "@/utils/aviso";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  apelidoValido,
+  normalizarApelido,
+} from "@/utils/validacao";
 import { router } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useState } from "react";
 import {
-    Image,
-    KeyboardAvoidingView,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from "react-native";
 
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -21,42 +24,42 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "@/components/button";
 import { Input } from "@/components/input";
 
-export default function IndexPage() {
+export default function ApelidoPage() {
   const db = useSQLiteContext();
   const { cores } = useTema();
-  const [id_usuario, setApelido] = useState("");
+  const [apelido, setApelido] = useState("");
+  const [salvando, setSalvando] = useState(false);
 
-  // salva o apelido no banco de dados e no AsyncStorage, e navega para a tela de usuário
   async function continuar() {
-    console.log("apelido continuar clicado");
+    if (salvando) return;
     try {
-      if (!id_usuario.trim()) {
-        aviso("Apelido", "Digite um apelido para continuar.");
+      const apelidoNormalizado = normalizarApelido(apelido);
+      if (!apelidoValido(apelidoNormalizado)) {
+        aviso(
+          "Apelido",
+          "Informe um apelido válido, com até 40 caracteres.",
+        );
         return;
       }
-      const usuarioId = await getUsuarioLogadoId();
-      console.log("resultado consulta usuário da sessão", usuarioId);
-
-      if (usuarioId) {
-        // salva o apelido no banco de dados, associando ao usuário logado
-        const resultado = await salvarApelido(db, usuarioId, id_usuario);
-        console.log("resultado atualização de apelido", resultado);
+      const usuarioId = await getUsuarioLogadoId(db);
+      if (!usuarioId) {
+        aviso("Apelido", "Entre na sua conta para continuar.");
+        return;
       }
 
-      // mantém no AsyncStorage
-      await AsyncStorage.setItem("apelido", id_usuario);
+      setSalvando(true);
+      await salvarApelido(db, usuarioId, apelidoNormalizado);
+      router.replace("/nivel-intro");
     } catch (erro) {
-      console.log(erro);
       aviso(
         "Erro",
         erro instanceof Error
           ? erro.message
           : "Não foi possível salvar o apelido.",
       );
-      return;
+    } finally {
+      setSalvando(false);
     }
-    //MUDAR! troca pra tela do usuário(porque estava testando) mas vai para a tela de avaliação!!!
-    router.push("/nivel-intro");
   }
   // componentes da tela
   return (
@@ -84,10 +87,15 @@ export default function IndexPage() {
               placeholder="Seu apelido"
               placeholderTextColor="#B0B0B8"
               autoCapitalize="none"
+              maxLength={40}
               onChangeText={setApelido}
-              value={id_usuario}
+              value={apelido}
             />
-            <Button label="Continuar" onPress={continuar} />
+            <Button
+              label={salvando ? "Salvando..." : "Continuar"}
+              onPress={continuar}
+              disabled={salvando}
+            />
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

@@ -1,7 +1,6 @@
 // TELA DE CONTEÚDO (ensina os tópicos da atividade antes do quiz)
 import { Button } from "@/components/button";
 import { useTema } from "@/contexts/tema";
-import { carregarNivelUsuario } from "@/database/db";
 import {
   obterConteudoAtividade,
   type ConteudoAtividade,
@@ -12,7 +11,8 @@ import {
 } from "@/database/perguntas-niveis";
 import {
   atividadeDesbloqueada,
-  carregarProgressoAtividades,
+  carregarResumoProgresso,
+  validarIdAtividade,
 } from "@/database/progresso-atividades";
 import { aviso } from "@/utils/aviso";
 import { router, useLocalSearchParams } from "expo-router";
@@ -42,10 +42,9 @@ export default function DetalheAtividade() {
     let ativa = true;
     async function carregar() {
       try {
-        const [atual, nivelUsuario] = await Promise.all([
-          carregarProgressoAtividades(db),
-          carregarNivelUsuario(db),
-        ]);
+        const idValido = validarIdAtividade(id);
+        const resumo = await carregarResumoProgresso(db);
+        const nivelUsuario = resumo.nivel;
         if (
           nivelUsuario !== "iniciante" &&
           nivelUsuario !== "intermediario" &&
@@ -57,11 +56,11 @@ export default function DetalheAtividade() {
           }
           return;
         }
-        if (!perguntasPorNivel[nivelUsuario][idAtividade]?.length) {
+        if (!perguntasPorNivel[nivelUsuario][idValido]?.length) {
           if (ativa) setBloqueada(true);
           return;
         }
-        if (!atividadeDesbloqueada(idAtividade, atual)) {
+        if (!atividadeDesbloqueada(idValido, resumo.progresso)) {
           if (ativa) setBloqueada(true);
           return;
         }
@@ -83,7 +82,7 @@ export default function DetalheAtividade() {
     return () => {
       ativa = false;
     };
-  }, [db, idAtividade]);
+  }, [db, id]);
 
   if (carregando) {
     return (

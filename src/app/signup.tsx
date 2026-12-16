@@ -1,20 +1,29 @@
 //TELA DE CADASTRO (a tela onde o usuário cria uma conta)
 import { useTema } from "@/contexts/tema";
 import { aviso } from "@/utils/aviso";
-import { senhaValida } from "@/utils/senha";
-import * as Crypto from "expo-crypto";
+import {
+  gerarCodigoRecuperacao,
+  gerarHashSenha,
+  senhaValida,
+} from "@/utils/senha";
+import { criarUsuario } from "@/database/db";
+import {
+  emailValido,
+  normalizarCodigoRecuperacao,
+  normalizarEmail,
+} from "@/utils/validacao";
 import { Link, router } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useState } from "react";
 import {
-    Image,
-    KeyboardAvoidingView,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -28,19 +37,21 @@ export default function Cadastro() {
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [confirmarsenha, setConfirmarsenha] = useState("");
+  const [codigoGerado, setCodigoGerado] = useState<string | null>(null);
+  const [cadastrando, setCadastrando] = useState(false);
 
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [mostrarConfirmar, setMostrarConfirmar] = useState(false);
 
   // esse fluxo garante que a conta só seja gravada quando todos os dados estiverem válidos
   const cadastrar = async () => {
-    console.log("cadastro clicado");
+    if (cadastrando) return;
     try {
-      if (!email.trim() || !senha.trim()) {
-        return aviso("Entrar", "Preencha todo os campos para se cadastrar");
+      if (!nome.trim() || !email.trim() || !senha) {
+        return aviso("Cadastro", "Preencha todos os campos para se cadastrar");
       }
-      const regex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!regex.test(email)) {
+      const emailNormalizado = normalizarEmail(email);
+      if (!emailValido(emailNormalizado)) {
         aviso("Email", "Use um email válido");
         return;
       }
@@ -57,33 +68,68 @@ export default function Cadastro() {
         aviso("Senha", "As senhas não coincidem");
         return;
       }
-      // gera um hash da senha para que o valor armazenado não fique em texto no banco de dados
-      const senhaHash = await Crypto.digestStringAsync(
-        Crypto.CryptoDigestAlgorithm.SHA256,
-        senha,
-      );
-      // insere o usuário no banco de dados
-      const resultado = await db.runAsync(
-        "INSERT INTO usuarios (nome, email, senha) VALUES (?, ?, ?)",
-        [nome, email, senhaHash],
-      );
-      console.log("resultado consulta cadastro", resultado);
 
-      aviso("Cadastro", "Cadastro realizado com sucesso");
-      router.replace("/login");
-    } catch (erro: any) {
-      console.log(erro);
+      setCadastrando(true);
+      const codigoRecuperacao = await gerarCodigoRecuperacao();
+      const [senhaHash, codigoRecuperacaoHash] = await Promise.all([
+        gerarHashSenha(senha),
+        gerarHashSenha(normalizarCodigoRecuperacao(codigoRecuperacao)),
+      ]);
+      await criarUsuario(db, {
+        nome,
+        email: emailNormalizado,
+        senhaHash,
+        codigoRecuperacaoHash,
+      });
 
-      if (String(erro?.message).includes("UNIQUE")) {
-        aviso("Cadastro", "Esse email já está cadastrado. Tente entrar.");
-      } else {
-        aviso(
-          "Erro",
-          erro instanceof Error ? erro.message : "Não foi possível cadastrar.",
-        );
-      }
+      setCodigoGerado(codigoRecuperacao);
+      setSenha("");
+      setConfirmarsenha("");
+    } catch (erro) {
+      aviso(
+        "Erro",
+        erro instanceof Error ? erro.message : "Não foi possível cadastrar.",
+      );
+    } finally {
+      setCadastrando(false);
     }
   };
+
+  if (codigoGerado) {
+    return (
+      <SafeAreaView style={[styles.safe, { backgroundColor: cores.fundo }]}>
+        <View style={styles.scrollContent}>
+          <View style={styles.header}>
+            <Text style={[styles.title, { color: cores.destaque }]}>
+              Conta criada!
+            </Text>
+          </View>
+          <Text style={[styles.subtitle, { color: cores.textoSecundario }]}>
+            Guarde este código de recuperação em um lugar seguro. Ele será
+            necessário se você esquecer sua senha.
+          </Text>
+          <View
+            style={[
+              styles.codigoCard,
+              { backgroundColor: cores.superficieSuave },
+            ]}
+          >
+            <Text
+              selectable
+              style={[styles.codigoTexto, { color: cores.destaque }]}
+            >
+              {codigoGerado}
+            </Text>
+          </View>
+          <Button
+            label="Ir para o login"
+            onPress={() => router.replace("/login")}
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   // componentes da tela
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: cores.fundo }]}>
@@ -180,7 +226,11 @@ export default function Cadastro() {
               </TouchableOpacity>
             </View>
 
-            <Button label="Cadastrar" onPress={cadastrar} />
+            <Button
+              label={cadastrando ? "Cadastrando..." : "Cadastrar"}
+              onPress={cadastrar}
+              disabled={cadastrando}
+            />
           </View>
 
           <Text style={[styles.footerText, { color: cores.textoSecundario }]}>
@@ -263,5 +313,18 @@ const styles = StyleSheet.create({
 
   footerLink: {
     fontWeight: "700",
+  },
+
+  codigoCard: {
+    borderRadius: 16,
+    padding: 24,
+    marginBottom: 24,
+    alignItems: "center",
+  },
+
+  codigoTexto: {
+    fontSize: 24,
+    fontWeight: "700",
+    letterSpacing: 2,
   },
 });

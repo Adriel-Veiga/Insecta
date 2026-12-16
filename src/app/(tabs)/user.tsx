@@ -1,83 +1,86 @@
 import { CabecalhoProgresso } from "@/components/cabecalho-progresso";
 import { useTema } from "@/contexts/tema";
 import {
-    carregarPerfilUsuario,
-    definirSeletorSistemaAberto,
-    salvarFotoPerfil,
+  carregarPerfilUsuario,
+  definirSeletorSistemaAberto,
+  salvarFotoPerfil,
+  type PerfilUsuario,
 } from "@/database/db";
+import { calcularProgressoGeral } from "@/database/progresso-atividades";
 import { aviso } from "@/utils/aviso";
 import { File, Paths } from "expo-file-system";
+import { deleteAsync, getInfoAsync } from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useCallback, useState } from "react";
 import {
-    Image,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
+  Image,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 const FOTO_PADRAO = require("../../assets/Icons/user.png");
 const TAMANHO_MAXIMO_FOTO = 5 * 1024 * 1024;
+const PADRAO_ARQUIVO_FOTO = /perfil-\d+-\d+\.(jpg|png|webp)$/;
+const EXTENSOES_POR_TIPO: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+function inferirTipoImagem(nomeArquivo: string): string {
+  const nome = nomeArquivo.toLowerCase();
+  if (nome.endsWith(".png")) return "image/png";
+  if (nome.endsWith(".webp")) return "image/webp";
+  if (nome.endsWith(".jpg") || nome.endsWith(".jpeg")) return "image/jpeg";
+  return "";
+}
 
 export default function Perfil() {
   const db = useSQLiteContext();
   const { cores } = useTema();
-  const [apelido, setApelido] = useState("Usuário");
-  const [fotoUri, setFotoUri] = useState<string | null>(null);
-  const [concluiuPrimeiraAtividade, setConcluiuPrimeiraAtividade] =
-    useState(false);
+  const [perfil, setPerfil] = useState<PerfilUsuario | null>(null);
   const [salvandoFoto, setSalvandoFoto] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       let ativo = true;
       carregarPerfilUsuario(db)
-        .then((perfil) => {
-          if (!ativo) return;
-          console.log("resultado consulta carregar perfil", perfil);
-          setApelido(perfil?.apelido?.trim() || "Usuário");
-          const fotoUri = perfil?.fotoPerfilUri ?? null;
-          setFotoUri(
-            Platform.OS === "web" && fotoUri?.startsWith("file://")
-              ? null
-              : fotoUri,
-          );
-          try {
-            const progresso: unknown = JSON.parse(
-              perfil?.progressoAtividades ?? "{}",
-            );
-            setConcluiuPrimeiraAtividade(
-              !!progresso &&
-                typeof progresso === "object" &&
-                !Array.isArray(progresso) &&
-                (progresso as Record<string, unknown>)["1"] === 100,
-            );
-          } catch {
-            setConcluiuPrimeiraAtividade(false);
-          }
+        .then((dados) => {
+          if (ativo) setPerfil(dados);
         })
         .catch(() => {
           if (ativo) aviso("Erro", "Não foi possível carregar o perfil.");
         });
-
       return () => {
         ativo = false;
       };
     }, [db]),
   );
 
+  const apelido = perfil?.apelido?.trim() || "Usuário";
+  const fotoPerfilUri = perfil?.fotoPerfilUri ?? null;
+  const fotoUri =
+    fotoPerfilUri &&
+    !(Platform.OS === "web" && fotoPerfilUri.startsWith("file://"))
+      ? fotoPerfilUri
+      : null;
+  const concluiuPrimeiraAtividade =
+    perfil?.progressoAtividades[1] === 100;
+
   async function escolherFoto() {
-    console.log("escolher foto clicado");
-    if (salvandoFoto) return;
+    if (salvandoFoto || !perfil) return;
     setSalvandoFoto(true);
     definirSeletorSistemaAberto(true);
     let arquivoDestino: File | null = null;
+    let fotoAnteriorParaLimpar: string | null = null;
+
     try {
       if (Platform.OS !== "web") {
         const permissao =
@@ -103,27 +106,34 @@ export default function Perfil() {
       if (resultado.canceled) return;
 
       const imagem = resultado.assets[0];
-      if (!imagem || imagem.type !== "image") {
+      if (!imagem || (imagem.type && imagem.type !== "image")) {
         aviso("Imagem inválida", "Escolha um arquivo de imagem.");
         return;
       }
 
-      const tamanho =
-        imagem.fileSize ??
-        (Platform.OS === "web"
-          ? imagem.file?.size
-          : new File(imagem.uri).size) ??
-        0;
-      const tipo =
-        imagem.mimeType ??
-        (Platform.OS === "web"
-          ? imagem.file?.type
-          : new File(imagem.uri).type) ??
-        "";
+      let tamanho = imagem.fileSize ?? 0;
+      let tipo = imagem.mimeType ?? "";
+
+      if (Platform.OS === "web") {
+        if (!tamanho && imagem.base64) {
+          tamanho = Math.ceil((imagem.base64.length * 3) / 4);
+        }
+      } else {
+        const info = await getInfoAsync(imagem.uri);
+        if (!info.exists || info.isDirectory) {
+          throw new Error("Arquivo de imagem inválido.");
+        }
+        tamanho = info.size;
+      }
+
+      if (!tipo) {
+        tipo = inferirTipoImagem(imagem.fileName ?? imagem.uri);
+      }
+
       if (
         tamanho <= 0 ||
         tamanho > TAMANHO_MAXIMO_FOTO ||
-        !["image/jpeg", "image/png", "image/webp"].includes(tipo)
+        !EXTENSOES_POR_TIPO[tipo]
       ) {
         aviso(
           "Imagem não aceita",
@@ -132,45 +142,66 @@ export default function Perfil() {
         return;
       }
 
-      const perfil = await carregarPerfilUsuario(db);
-      console.log("resultado consulta perfil para foto", perfil);
-      if (!perfil) throw new Error("Usuário não encontrado.");
-
       if (Platform.OS === "web") {
         if (!imagem.base64) throw new Error("Não foi possível ler a imagem.");
         const uri = `data:${tipo};base64,${imagem.base64}`;
-        const resultadoSalvamento = await salvarFotoPerfil(db, uri);
-        console.log("resultado salvar foto web", resultadoSalvamento);
-        setFotoUri(uri);
+        await salvarFotoPerfil(db, uri);
+        setPerfil((atual) =>
+          atual ? { ...atual, fotoPerfilUri: uri } : atual,
+        );
       } else {
-        const extensao =
-          tipo === "image/png" ? "png" : tipo === "image/webp" ? "webp" : "jpg";
+        const extensao = EXTENSOES_POR_TIPO[tipo];
         arquivoDestino = new File(
           Paths.document,
           `perfil-${perfil.id}-${Date.now()}.${extensao}`,
         );
-        new File(imagem.uri).copy(arquivoDestino);
-        const resultadoSalvamento = await salvarFotoPerfil(
-          db,
-          arquivoDestino.uri,
+        await new File(imagem.uri).copy(arquivoDestino);
+        await salvarFotoPerfil(db, arquivoDestino.uri);
+        const uriNova = arquivoDestino.uri;
+        const fotoAnterior = perfil.fotoPerfilUri;
+        if (
+          fotoAnterior &&
+          fotoAnterior.startsWith(Paths.document.uri) &&
+          PADRAO_ARQUIVO_FOTO.test(fotoAnterior)
+        ) {
+          fotoAnteriorParaLimpar = fotoAnterior;
+        }
+        setPerfil((atual) =>
+          atual ? { ...atual, fotoPerfilUri: uriNova } : atual,
         );
-        console.log("resultado salvar foto nativa", resultadoSalvamento);
-        setFotoUri(arquivoDestino.uri);
-        if (perfil.fotoPerfilUri?.startsWith(Paths.document.uri)) {
-          try {
-            const fotoAnterior = new File(perfil.fotoPerfilUri);
-            if (fotoAnterior.exists) fotoAnterior.delete();
-          } catch {
-            // A limpeza antiga não deve invalidar a foto já salva.
-          }
+      }
+    } catch (erro) {
+      let mensagem =
+        erro instanceof Error
+          ? erro.message
+          : "Não foi possível salvar a foto de perfil.";
+      if (arquivoDestino) {
+        try {
+          await deleteAsync(arquivoDestino.uri, { idempotent: true });
+        } catch (erroLimpeza) {
+          mensagem += ` Não foi possível remover o arquivo temporário: ${
+            erroLimpeza instanceof Error
+              ? erroLimpeza.message
+              : "erro desconhecido."
+          }`;
         }
       }
-    } catch {
-      if (arquivoDestino?.exists) arquivoDestino.delete();
-      aviso("Erro", "Não foi possível salvar a foto de perfil.");
+      aviso("Erro", mensagem);
+      return;
     } finally {
       definirSeletorSistemaAberto(false);
       setSalvandoFoto(false);
+    }
+
+    if (fotoAnteriorParaLimpar) {
+      try {
+        await deleteAsync(fotoAnteriorParaLimpar, { idempotent: true });
+      } catch {
+        aviso(
+          "Aviso",
+          "A foto foi atualizada, mas não foi possível remover a imagem anterior.",
+        );
+      }
     }
   }
 
@@ -179,7 +210,10 @@ export default function Perfil() {
       style={[styles.safe, { backgroundColor: cores.fundo }]}
       edges={["top"]}
     >
-      <CabecalhoProgresso />
+      <CabecalhoProgresso
+        progresso={calcularProgressoGeral(perfil?.progressoAtividades ?? {})}
+        nivel={perfil?.nivel ?? null}
+      />
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={styles.conteudo}>
           <Text style={[styles.saudacao, { color: cores.destaque }]}>
@@ -187,7 +221,7 @@ export default function Perfil() {
           </Text>
           <Pressable
             onPress={escolherFoto}
-            disabled={salvandoFoto}
+            disabled={salvandoFoto || !perfil}
             accessibilityRole="button"
             accessibilityLabel="Alterar foto de perfil"
             accessibilityHint="Abre a galeria para escolher uma nova foto"

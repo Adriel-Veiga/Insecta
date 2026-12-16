@@ -1,21 +1,20 @@
 //TELA DE RECUPERAÇÃO DE SENHA (a tela onde o usuário digita a nova senha)
 import { useTema } from "@/contexts/tema";
-import { buscarUsuarioPorEmail, redefinirSenha } from "@/database/db";
+import { redefinirSenhaComToken } from "@/database/db";
 import { aviso } from "@/utils/aviso";
-import { senhaValida } from "@/utils/senha";
-import * as Crypto from "expo-crypto";
+import { gerarHashSenha, senhaValida } from "@/utils/senha";
 import { router, useLocalSearchParams } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useState } from "react";
 import {
-    Image,
-    KeyboardAvoidingView,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -25,19 +24,19 @@ import { Input } from "@/components/input";
 export default function RecuperarSenha() {
   const db = useSQLiteContext();
   const { cores } = useTema();
-  // recupera o email que veio da tela anterior (remail.tsx)
-  const { email } = useLocalSearchParams<{ email: string }>();
+  const { token } = useLocalSearchParams<{ token?: string }>();
 
   const [novaSenha, setNovaSenha] = useState("");
   const [confirmarNovaSenha, setConfirmarNovaSenha] = useState("");
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [mostrarConfirmar, setMostrarConfirmar] = useState(false);
+  const [redefinindo, setRedefinindo] = useState(false);
 
   const redefinir = async () => {
-    console.log("redefinir senha clicado");
+    if (redefinindo) return;
     try {
-      if (!email) {
-        aviso("Erro", "Email não encontrado. Tente novamente.");
+      if (!token) {
+        aviso("Erro", "Link de redefinição inválido. Solicite um novo.");
         router.replace("/remail");
         return;
       }
@@ -59,33 +58,33 @@ export default function RecuperarSenha() {
         return;
       }
 
-      // busca o usuário de novo (garante que ainda existe e pega o id)
-      const usuario = await buscarUsuarioPorEmail(db, email);
-      console.log("resultado consulta redefinir senha", usuario);
-
-      if (!usuario) {
-        aviso("Erro", "Não encontramos essa conta");
+      setRedefinindo(true);
+      const novaSenhaHash = await gerarHashSenha(novaSenha);
+      const sucesso = await redefinirSenhaComToken(
+        db,
+        token,
+        novaSenhaHash,
+      );
+      if (!sucesso) {
+        aviso(
+          "Erro",
+          "O link de redefinição expirou. Solicite um novo código.",
+        );
+        router.replace("/remail");
         return;
       }
-
-      const novaSenhaHash = await Crypto.digestStringAsync(
-        Crypto.CryptoDigestAlgorithm.SHA256,
-        novaSenha,
-      );
-
-      const resultado = await redefinirSenha(db, usuario.id, novaSenhaHash);
-      console.log("resultado atualização de senha", resultado);
 
       aviso("Sucesso", "Senha redefinida! Faça login com a nova senha.");
       router.replace("/login");
     } catch (erro) {
-      console.log(erro);
       aviso(
         "Erro",
         erro instanceof Error
           ? erro.message
           : "Não foi possível redefinir a senha.",
       );
+    } finally {
+      setRedefinindo(false);
     }
   };
   // componentes da tela
@@ -106,7 +105,7 @@ export default function RecuperarSenha() {
           </View>
 
           <Text style={[styles.subtitle, { color: cores.textoSecundario }]}>
-            Verificamos o seu email, crie uma nova senha
+            Crie uma nova senha para sua conta
           </Text>
 
           <View style={styles.form}>
@@ -162,7 +161,11 @@ export default function RecuperarSenha() {
               </TouchableOpacity>
             </View>
 
-            <Button label="Redefinir Senha" onPress={redefinir} />
+            <Button
+              label={redefinindo ? "Redefinindo..." : "Redefinir Senha"}
+              onPress={redefinir}
+              disabled={redefinindo}
+            />
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

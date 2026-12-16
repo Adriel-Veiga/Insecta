@@ -2,16 +2,17 @@
 import { Button } from "@/components/button";
 import { MultiplaEscolha } from "@/components/multipla-escolha";
 import { useTema } from "@/contexts/tema";
-import { carregarNivelUsuario } from "@/database/db";
 import type { Pergunta } from "@/database/perguntas";
 import {
   perguntasPorNivel,
   type NivelAtividade,
 } from "@/database/perguntas-niveis";
 import {
-  promoverNivelAposConcluirAtividades,
+  atividadeDesbloqueada,
+  carregarResumoProgresso,
+  concluirAtividade,
   salvarProgressoAtividade,
-  TOTAL_ATIVIDADES,
+  validarIdAtividade,
   type ResultadoPromocaoNivel,
 } from "@/database/progresso-atividades";
 import { aviso } from "@/utils/aviso";
@@ -27,11 +28,12 @@ export default function QuizAtividade() {
   const db = useSQLiteContext();
   const { cores } = useTema();
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const idAtividade = Number(id);
+  const [idAtividade, setIdAtividade] = useState<number | null>(null);
   const [perguntas, setPerguntas] = useState<Pergunta[]>([]);
   const [nivel, setNivel] = useState<NivelAtividade | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erroCarregamento, setErroCarregamento] = useState(false);
+  const [bloqueada, setBloqueada] = useState(false);
   const [indiceAtual, setIndiceAtual] = useState(0);
   const [acertos, setAcertos] = useState(0);
   const [respostas, setRespostas] = useState<number[]>([]);
@@ -39,36 +41,42 @@ export default function QuizAtividade() {
   const [resultado, setResultado] = useState<"aprovado" | "reprovado" | null>(
     null,
   );
+  const [salvando, setSalvando] = useState(false);
 
   useEffect(() => {
     let ativo = true;
     async function carregarPerguntas() {
       try {
-        const nivelUsuario = await carregarNivelUsuario(db);
+        const idValido = validarIdAtividade(id);
+        const resumo = await carregarResumoProgresso(db);
+
         if (
-          nivelUsuario !== "iniciante" &&
-          nivelUsuario !== "intermediario" &&
-          nivelUsuario !== "avancado"
+          resumo.nivel !== "iniciante" &&
+          resumo.nivel !== "intermediario" &&
+          resumo.nivel !== "avancado"
         ) {
           if (ativo) setErroCarregamento(true);
           return;
         }
 
-        const perguntasNivel = perguntasPorNivel[nivelUsuario][idAtividade];
+        if (!atividadeDesbloqueada(idValido, resumo.progresso)) {
+          if (ativo) setBloqueada(true);
+          return;
+        }
+
+        const perguntasNivel = perguntasPorNivel[resumo.nivel][idValido];
         if (!perguntasNivel?.length) {
           if (ativo) setErroCarregamento(true);
           return;
         }
 
         if (ativo) {
-          setNivel(nivelUsuario);
+          setIdAtividade(idValido);
+          setNivel(resumo.nivel);
           setPerguntas(perguntasNivel);
         }
       } catch {
-        if (ativo) {
-          setErroCarregamento(true);
-          aviso("Erro", "Não foi possível carregar as perguntas da atividade.");
-        }
+        if (ativo) setErroCarregamento(true);
       } finally {
         if (ativo) setCarregando(false);
       }
@@ -78,7 +86,7 @@ export default function QuizAtividade() {
     return () => {
       ativo = false;
     };
-  }, [db, idAtividade]);
+  }, [db, id]);
 
   if (carregando) {
     return (
@@ -92,14 +100,16 @@ export default function QuizAtividade() {
     );
   }
 
-  if (perguntas.length === 0) {
+  if (perguntas.length === 0 || idAtividade === null) {
     return (
       <SafeAreaView style={[styles.safe, { backgroundColor: cores.fundo }]}>
         <View style={styles.container}>
           <Text style={[styles.titulo, { color: cores.destaque }]}>
-            {erroCarregamento
-              ? "Não foi possível carregar as perguntas desta atividade."
-              : "Atividade não encontrada"}
+            {bloqueada
+              ? "Conclua a atividade anterior para desbloquear esta."
+              : erroCarregamento
+                ? "Não foi possível carregar as perguntas desta atividade."
+                : "Atividade não encontrada"}
           </Text>
           <Button label="Voltar" onPress={() => router.back()} />
         </View>
@@ -111,48 +121,46 @@ export default function QuizAtividade() {
   const ultimaPergunta = indiceAtual === perguntas.length - 1;
 
   async function responder(indiceEscolhido: number) {
+    if (idAtividade === null || !perguntaAtual || resultado || salvando) {
+      return;
+    }
+
     const novosAcertos =
       indiceEscolhido === perguntaAtual.respostaCorreta ? acertos + 1 : acertos;
-    const percentual = Math.min(
-      99,
-      Math.round((novosAcertos / perguntas.length) * 100),
-    );
+    const novasRespostas = [...respostas];
+    novasRespostas[indiceAtual] = indiceEscolhido;
 
-    try {
-      await salvarProgressoAtividade(db, idAtividade, percentual);
-    } catch {
-      aviso("Erro", "Não foi possível salvar seu progresso.");
+    if (!ultimaPergunta) {
+      setAcertos(novosAcertos);
+      setRespostas(novasRespostas);
+      setIndiceAtual(indiceAtual + 1);
       return;
     }
 
-    setRespostas((atuais) => {
-      const atualizadas = [...atuais];
-      atualizadas[indiceAtual] = indiceEscolhido;
-      return atualizadas;
-    });
+    const notaFinal = Math.round((novosAcertos / perguntas.length) * 100);
+    const aprovado = notaFinal >= NOTA_MINIMA;
 
-    if (ultimaPergunta) {
-      setAcertos(novosAcertos);
-      if ((novosAcertos / perguntas.length) * 100 >= NOTA_MINIMA) {
-        try {
-          await salvarProgressoAtividade(db, idAtividade, 100);
-          if (idAtividade === TOTAL_ATIVIDADES) {
-            const resultadoPromocao =
-              await promoverNivelAposConcluirAtividades(db);
-            setPromocao(resultadoPromocao);
-          }
-          setResultado("aprovado");
-        } catch {
-          aviso("Erro", "Não foi possível registrar a conclusão.");
-        }
+    setSalvando(true);
+    try {
+      if (aprovado) {
+        const resultadoPromocao = await concluirAtividade(db, idAtividade);
+        setPromocao(resultadoPromocao);
+        setResultado("aprovado");
       } else {
+        await salvarProgressoAtividade(
+          db,
+          idAtividade,
+          Math.min(99, notaFinal),
+        );
         setResultado("reprovado");
       }
-      return;
+      setAcertos(novosAcertos);
+      setRespostas(novasRespostas);
+    } catch {
+      aviso("Erro", "Não foi possível salvar seu resultado.");
+    } finally {
+      setSalvando(false);
     }
-
-    setAcertos(novosAcertos);
-    setIndiceAtual(indiceAtual + 1);
   }
 
   function tentarNovamente() {
@@ -160,6 +168,7 @@ export default function QuizAtividade() {
     setAcertos(0);
     setRespostas([]);
     setResultado(null);
+    setPromocao(null);
   }
 
   function voltarParaAtividades() {
@@ -279,6 +288,7 @@ export default function QuizAtividade() {
               Pergunta {indiceAtual + 1} de {perguntas.length}
             </Text>
             <MultiplaEscolha
+              key={indiceAtual}
               pergunta={perguntaAtual}
               onResponder={responder}
               isLast={ultimaPergunta}

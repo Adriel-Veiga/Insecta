@@ -3,9 +3,13 @@ import { CabecalhoProgresso } from "@/components/cabecalho-progresso";
 import { Input } from "@/components/input";
 import { useTema } from "@/contexts/tema";
 import {
-    adicionarAmigoPorApelido,
+    aceitarSolicitacaoAmizade,
     carregarRankingSocial,
+    enviarSolicitacaoAmizade,
+    listarSolicitacoesRecebidas,
+    recusarSolicitacaoAmizade,
     type AmigoRanking,
+    type SolicitacaoAmizade,
 } from "@/database/db";
 import { aviso } from "@/utils/aviso";
 import { useFocusEffect } from "expo-router";
@@ -28,26 +32,31 @@ export default function Social() {
   const { cores } = useTema();
   const [apelidoAmigo, setApelidoAmigo] = useState("");
   const [ranking, setRanking] = useState<AmigoRanking[]>([]);
+  const [solicitacoes, setSolicitacoes] = useState<SolicitacaoAmizade[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [adicionando, setAdicionando] = useState(false);
+  const [processandoSolicitacao, setProcessandoSolicitacao] = useState<
+    number | null
+  >(null);
 
-  const atualizarRanking = useCallback(async () => {
-    try {
-      setRanking(await carregarRankingSocial(db));
-    } catch {
-      aviso("Erro", "Não foi possível carregar o ranking social.");
-    } finally {
-      setCarregando(false);
-    }
+  const recarregarDados = useCallback(async () => {
+    const [rankingDados, solicitacoesDados] = await Promise.all([
+      carregarRankingSocial(db),
+      listarSolicitacoesRecebidas(db),
+    ]);
+    setRanking(rankingDados);
+    setSolicitacoes(solicitacoesDados);
   }, [db]);
 
   useFocusEffect(
     useCallback(() => {
       let ativo = true;
       setCarregando(true);
-      carregarRankingSocial(db)
-        .then((dados) => {
-          if (ativo) setRanking(dados);
+      Promise.all([carregarRankingSocial(db), listarSolicitacoesRecebidas(db)])
+        .then(([rankingDados, solicitacoesDados]) => {
+          if (!ativo) return;
+          setRanking(rankingDados);
+          setSolicitacoes(solicitacoesDados);
         })
         .catch(() => {
           if (ativo)
@@ -66,10 +75,13 @@ export default function Social() {
     if (adicionando) return;
     setAdicionando(true);
     try {
-      await adicionarAmigoPorApelido(db, apelidoAmigo);
+      await enviarSolicitacaoAmizade(db, apelidoAmigo);
       setApelidoAmigo("");
-      await atualizarRanking();
-      aviso("Amigo adicionado", "A pessoa já aparece no seu ranking.");
+      await recarregarDados();
+      aviso(
+        "Solicitação enviada",
+        "A pessoa precisa aceitar para entrar no seu ranking.",
+      );
     } catch (erro) {
       aviso(
         "Não foi possível adicionar",
@@ -77,6 +89,39 @@ export default function Social() {
       );
     } finally {
       setAdicionando(false);
+    }
+  }
+
+  async function aceitarSolicitacao(solicitanteId: number) {
+    if (processandoSolicitacao !== null) return;
+    setProcessandoSolicitacao(solicitanteId);
+    try {
+      await aceitarSolicitacaoAmizade(db, solicitanteId);
+      await recarregarDados();
+      aviso("Amizade aceita", "A pessoa agora aparece no seu ranking.");
+    } catch (erro) {
+      aviso(
+        "Não foi possível aceitar",
+        erro instanceof Error ? erro.message : "Tente novamente.",
+      );
+    } finally {
+      setProcessandoSolicitacao(null);
+    }
+  }
+
+  async function recusarSolicitacao(solicitanteId: number) {
+    if (processandoSolicitacao !== null) return;
+    setProcessandoSolicitacao(solicitanteId);
+    try {
+      await recusarSolicitacaoAmizade(db, solicitanteId);
+      await recarregarDados();
+    } catch (erro) {
+      aviso(
+        "Não foi possível recusar",
+        erro instanceof Error ? erro.message : "Tente novamente.",
+      );
+    } finally {
+      setProcessandoSolicitacao(null);
     }
   }
 
@@ -117,6 +162,46 @@ export default function Social() {
           <Text style={[styles.subtitulo, { color: cores.textoSecundario }]}>
             Compare atividades concluídas com seus amigos.
           </Text>
+
+          {solicitacoes.length > 0 ? (
+            <View style={styles.secaoSolicitacoes}>
+              <Text style={[styles.rotulo, { color: cores.texto }]}>
+                Solicitações recebidas
+              </Text>
+              {solicitacoes.map((solicitacao) => (
+                <View
+                  key={solicitacao.id}
+                  style={[
+                    styles.cartaoSolicitacao,
+                    { backgroundColor: cores.superficieSuave },
+                  ]}
+                >
+                  <Text
+                    style={[styles.nomeSolicitacao, { color: cores.texto }]}
+                  >
+                    {solicitacao.apelido}
+                  </Text>
+                  <View style={styles.acoesSolicitacao}>
+                    <View style={styles.acaoFlex}>
+                      <Button
+                        label="Aceitar"
+                        onPress={() => aceitarSolicitacao(solicitacao.id)}
+                        disabled={processandoSolicitacao !== null}
+                      />
+                    </View>
+                    <View style={styles.acaoFlex}>
+                      <Button
+                        label="Recusar"
+                        onPress={() => recusarSolicitacao(solicitacao.id)}
+                        disabled={processandoSolicitacao !== null}
+                        style={styles.botaoRecusar}
+                      />
+                    </View>
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : null}
 
           {amigos.length === 0 && !carregando ? (
             <View
@@ -262,6 +347,12 @@ const styles = StyleSheet.create({
   estadoTexto: { fontSize: 14, lineHeight: 20 },
   formulario: { gap: 10, marginTop: 4 },
   rotulo: { fontSize: 15, fontWeight: "700" },
+  secaoSolicitacoes: { gap: 10 },
+  cartaoSolicitacao: { borderRadius: 12, padding: 14, gap: 10 },
+  nomeSolicitacao: { fontSize: 16, fontWeight: "700" },
+  acoesSolicitacao: { flexDirection: "row", gap: 10 },
+  acaoFlex: { flex: 1 },
+  botaoRecusar: { backgroundColor: "#C62828" },
   botaoEmDestaque: {
     height: 54,
   },
