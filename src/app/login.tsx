@@ -1,9 +1,8 @@
 //TELA DE LOGIN (obviamente a tela de login do usuário)
 import { useTema } from "@/contexts/tema";
 import { aviso } from "@/utils/aviso";
-import { senhaValida } from "@/utils/senha";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Crypto from "expo-crypto";
+import { autenticarUsuario } from "@/database/db";
+import { emailValido, normalizarEmail } from "@/utils/validacao";
 import { Link, router } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import { useState } from "react";
@@ -28,59 +27,40 @@ export default function Login() {
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [mostrar, setMostrar] = useState(false);
+  const [entrando, setEntrando] = useState(false);
 
   // Lógica para validar o formulário antes de avançar
   const entrar = async () => {
-    console.log("login clicado");
+    if (entrando) return;
     try {
-      if (!email.trim() || !senha.trim()) {
+      if (!email.trim() || !senha) {
         return aviso("Entrar", "Preencha email e senha para entrar");
       }
-      const regex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-      if (!regex.test(email)) {
+      const emailNormalizado = normalizarEmail(email);
+      if (!emailValido(emailNormalizado)) {
         aviso("Email", "Use um email válido");
         return;
       }
 
-      if (!senhaValida(senha)) {
-        aviso(
-          "Senha",
-          "A senha precisa ter 8 caracteres, letras maiúsculas e minúsculas, números e caracteres especiais",
-        );
-        return;
-      }
-
-      const senhaHash = await Crypto.digestStringAsync(
-        Crypto.CryptoDigestAlgorithm.SHA256,
-        senha,
-      );
-
-      const usuario = await db.getFirstAsync<{
-        id: number;
-        nome: string;
-        email: string;
-      }>("SELECT id, nome, email FROM usuarios WHERE email = ? AND senha = ?", [
-        email,
-        senhaHash,
-      ]);
-      console.log("resultado consulta login", usuario);
-
+      setEntrando(true);
+      const usuario = await autenticarUsuario(db, emailNormalizado, senha);
       if (!usuario) {
         aviso("Entrar", "Email ou senha incorretos");
         return;
       }
 
-      // guarda o id do usuário logado, pra outras telas saberem "quem é"
-      await AsyncStorage.setItem("usuarioId", String(usuario.id));
-
-      router.push("/apelido");
+      if (usuario.apelido?.trim()) {
+        router.replace("/(tabs)");
+      } else {
+        router.replace("/apelido");
+      }
     } catch (erro) {
-      console.log(erro);
       aviso(
         "Erro",
         erro instanceof Error ? erro.message : "Não foi possível entrar.",
       );
+    } finally {
+      setEntrando(false);
     }
   };
   // componentes da tela
@@ -149,7 +129,11 @@ export default function Login() {
                 Clique aqui!
               </Link>
             </Text>
-            <Button label="Entrar" onPress={entrar} />
+            <Button
+              label={entrando ? "Entrando..." : "Entrar"}
+              onPress={entrar}
+              disabled={entrando}
+            />
           </View>
 
           <Text style={[styles.footerText, { color: cores.textoSecundario }]}>

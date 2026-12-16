@@ -1,9 +1,8 @@
 //
 import { useTema } from "@/contexts/tema";
-import { carregarNivelUsuario } from "@/database/db";
 import {
   calcularProgressoGeral,
-  carregarProgressoAtividades,
+  carregarResumoProgresso,
 } from "@/database/progresso-atividades";
 import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
@@ -36,11 +35,11 @@ export function CabecalhoProgresso({
     useCallback(() => {
       if (progresso !== undefined && nivel !== undefined) return;
       let ativo = true;
-      Promise.all([carregarProgressoAtividades(db), carregarNivelUsuario(db)])
-        .then(([dados, nivelUsuario]) => {
+      carregarResumoProgresso(db)
+        .then((resumo) => {
           if (!ativo) return;
-          setProgressoCarregado(calcularProgressoGeral(dados));
-          setNivelCarregado(nivelUsuario);
+          setProgressoCarregado(calcularProgressoGeral(resumo.progresso));
+          setNivelCarregado(resumo.nivel);
         })
         .catch(() => {
           if (!ativo) return;

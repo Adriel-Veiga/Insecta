@@ -10,18 +10,13 @@ import { MultiplaEscolha } from "@/components/multipla-escolha";
 import { useTema } from "@/contexts/tema";
 import { getUsuarioLogadoId, salvarNivel } from "@/database/db";
 import {
-    perguntasAvancado,
-    perguntasIntermediario,
+  perguntasAvancado,
+  perguntasIntermediario,
 } from "@/database/perguntas";
+import { aviso } from "@/utils/aviso";
 
 // nota de porcentagem mínima pra ser aprovado
 const NOTA_MINIMA = 60;
-
-// se reprovar, cai pro nível abaixo
-const nivelInferior = {
-  avancado: "intermediario",
-  intermediario: "iniciante",
-} as const;
 
 export default function Atividade() {
   const db = useSQLiteContext();
@@ -42,6 +37,7 @@ export default function Atividade() {
   const [resultado, setResultado] = useState<null | "passou" | "reprovou">(
     null,
   );
+  const [salvandoNivel, setSalvandoNivel] = useState(false);
 
   const perguntaAtual = perguntas[indiceAtual];
   const ultimaPergunta = indiceAtual === perguntas.length - 1;
@@ -62,21 +58,20 @@ export default function Atividade() {
     );
   }
 
-  const responder = async (indiceEscolhido: number) => {
+  const responder = (indiceEscolhido: number) => {
     const acertou = indiceEscolhido === perguntaAtual.respostaCorreta;
     const novosAcertos = acertou ? acertos + 1 : acertos;
 
     if (ultimaPergunta) {
       const percentual = (novosAcertos / perguntas.length) * 100;
       const passou = percentual >= NOTA_MINIMA;
+      setAcertos(novosAcertos);
 
       if (passou) {
-        // mostra mensagem de parabéns nesta mesma página
         setResultado("passou");
         return;
       }
 
-      // reprovou: envia pra tela de atividadeT que mostra mensagem de falha
       setResultado("reprovou");
       router.replace({ pathname: "/atividadeT" });
       return;
@@ -85,6 +80,27 @@ export default function Atividade() {
     setAcertos(novosAcertos);
     setIndiceAtual(indiceAtual + 1);
   };
+
+  const irParaPerfil = async () => {
+    if (salvandoNivel || !nivelPretendido) return;
+    setSalvandoNivel(true);
+    try {
+      const usuarioId = await getUsuarioLogadoId(db);
+      if (!usuarioId) throw new Error("Nenhum usuário está conectado.");
+      await salvarNivel(db, usuarioId, nivelPretendido);
+      router.replace({ pathname: "/user" });
+    } catch (erro) {
+      aviso(
+        "Erro",
+        erro instanceof Error
+          ? erro.message
+          : "Não foi possível salvar seu nível.",
+      );
+    } finally {
+      setSalvandoNivel(false);
+    }
+  };
+
   // componentes da tela
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: cores.fundo }]}>
@@ -105,18 +121,9 @@ export default function Atividade() {
             </Text>
             <View style={{ marginTop: 8 }}>
               <Button
-                label="Ir para meu perfil"
-                onPress={async () => {
-                  try {
-                    const usuarioId = await getUsuarioLogadoId();
-                    if (usuarioId && nivelPretendido) {
-                      await salvarNivel(db, usuarioId, nivelPretendido);
-                    }
-                  } catch (e) {
-                    console.log(e);
-                  }
-                  router.replace({ pathname: "/user" });
-                }}
+                label={salvandoNivel ? "Salvando..." : "Ir para meu perfil"}
+                onPress={irParaPerfil}
+                disabled={salvandoNivel}
               />
             </View>
           </View>
@@ -127,6 +134,7 @@ export default function Atividade() {
             </Text>
 
             <MultiplaEscolha
+              key={indiceAtual}
               pergunta={perguntaAtual}
               onResponder={responder}
               isLast={ultimaPergunta}

@@ -7,12 +7,11 @@ import {
   obterConteudoAtividade,
   type ConteudoAtividade,
 } from "@/database/conteudos-atividades";
-import { carregarNivelUsuario } from "@/database/db";
 import type { NivelAtividade } from "@/database/perguntas-niveis";
 import {
     atividadeDesbloqueada,
     calcularProgressoGeral,
-    carregarProgressoAtividades,
+    carregarResumoProgresso,
     type ProgressoAtividades,
 } from "@/database/progresso-atividades";
 import { aviso } from "@/utils/aviso";
@@ -89,17 +88,11 @@ export default function IndexPage() {
   useFocusEffect(
     useCallback(() => {
       let ativa = true;
-      Promise.all([carregarProgressoAtividades(db), carregarNivelUsuario(db)])
-        .then(([progresso, nivel]) => {
+      carregarResumoProgresso(db)
+        .then((resumo) => {
           if (!ativa) return;
-          setProgressoAtividades(progresso);
-          setNivelUsuario(
-            nivel === "iniciante" ||
-              nivel === "intermediario" ||
-              nivel === "avancado"
-              ? nivel
-              : null,
-          );
+          setProgressoAtividades(resumo.progresso);
+          setNivelUsuario(resumo.nivel);
         })
         .catch(() => {
           if (!ativa) return;

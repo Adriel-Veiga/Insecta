@@ -2,12 +2,12 @@
 import { Button } from "@/components/button";
 import { Pergunta } from "@/database/perguntas";
 import { useTema } from "@/contexts/tema";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 type MultiplaEscolhaProps = {
   pergunta: Pergunta;
-  onResponder: (indiceEscolhido: number) => void; // chamado quando o usuário confirma a resposta (próxima)
+  onResponder: (indiceEscolhido: number) => void | Promise<void>;
   isLast?: boolean;
 };
 
@@ -19,24 +19,22 @@ export function MultiplaEscolha({
   const { cores, escuro } = useTema();
   const [selecionado, setSelecionado] = useState<number | null>(null);
   const [respondido, setRespondido] = useState(false);
-
-  useEffect(() => {
-    // quando a pergunta muda, resetamos o estado para esconder o botão
-    // e remover as marcações (isso evita que a seleção da pergunta
-    // anterior persista na próxima pergunta)
-    setSelecionado(null);
-    setRespondido(false);
-  }, [pergunta.id]);
+  const [confirmando, setConfirmando] = useState(false);
 
   const handleEscolha = (indice: number) => {
-    if (respondido) return; // não permitir mudar depois de respondido
+    if (respondido || confirmando) return;
     setSelecionado(indice);
     setRespondido(true);
   };
 
-  const confirmar = () => {
-    if (selecionado === null) return;
-    onResponder(selecionado);
+  const confirmar = async () => {
+    if (selecionado === null || confirmando) return;
+    setConfirmando(true);
+    try {
+      await onResponder(selecionado);
+    } finally {
+      setConfirmando(false);
+    }
   };
 
   return (
@@ -81,7 +79,7 @@ export function MultiplaEscolha({
             style={[styles.alternativa, containerDynamicStyle]}
             onPress={() => handleEscolha(indice)}
             activeOpacity={0.8}
-            disabled={respondido}
+            disabled={respondido || confirmando}
           >
             <Text style={[styles.textoAlternativa, textoStyle]}>
               {alternativa}
@@ -93,8 +91,15 @@ export function MultiplaEscolha({
       {respondido && (
         <View style={{ marginTop: 8 }}>
           <Button
-            label={isLast ? "Finalizar" : "Próxima"}
+            label={
+              confirmando
+                ? "Aguarde..."
+                : isLast
+                  ? "Finalizar"
+                  : "Próxima"
+            }
             onPress={confirmar}
+            disabled={confirmando}
           />
         </View>
       )}

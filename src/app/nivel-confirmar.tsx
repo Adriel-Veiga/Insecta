@@ -4,6 +4,7 @@ import { getUsuarioLogadoId, salvarNivel } from "@/database/db";
 import { aviso } from "@/utils/aviso";
 import { Link, router, useLocalSearchParams } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
+import { useState } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -39,20 +40,25 @@ export default function NivelConfirmar() {
     nivelPretendido?: string;
   }>();
 
+  const [salvandoNivel, setSalvandoNivel] = useState(false);
+
   const dados = nivel ? conteudoPorNivel[nivel] : null;
 
   // Só é "rebaixamento" se veio de uma prova E o resultado foi diferente do pretendido
   const foiRebaixado = nivelPretendido && nivelPretendido !== nivel;
 
   const confirmar = async () => {
-    if (!nivel) return;
+    if (!nivel || salvandoNivel) return;
+    setSalvandoNivel(true);
     try {
-      const usuarioId = await getUsuarioLogadoId();
+      const usuarioId = await getUsuarioLogadoId(db);
       if (!usuarioId) throw new Error("Nenhum usuário está conectado.");
       await salvarNivel(db, usuarioId, nivel);
       router.replace("/user");
     } catch {
       aviso("Erro", "Não foi possível salvar seu nível.");
+    } finally {
+      setSalvandoNivel(false);
     }
   };
 
@@ -109,7 +115,11 @@ export default function NivelConfirmar() {
             </Text>
           </View>
         )}
-        <Button label="Avançar" onPress={avancar} />
+        <Button
+          label={salvandoNivel ? "Salvando..." : "Avançar"}
+          onPress={avancar}
+          disabled={salvandoNivel}
+        />
 
         {foiRebaixado ? (
           <Button
